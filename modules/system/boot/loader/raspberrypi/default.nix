@@ -5,6 +5,7 @@ with lib;
 let
   cfg = config.boot.loader.raspberryPi;
   isAarch64 = pkgs.stdenv.hostPlatform.isAarch64;
+  isUboot = cfg.bootloader == "uboot";
 
   ubootBinName = if isAarch64 then "u-boot-rpi-arm64.bin" else "u-boot-rpi.bin";
 
@@ -115,12 +116,14 @@ let
     inherit pkgs;
     firmwareBuilder = firmwarePopulateCmd;
   };
-  ubootBuilder = import ./uboot-builder.nix {
+  # Only evaluate ubootBuilder when using uboot bootloader to avoid
+  # unconditional access to generic-extlinux-compatible.populateCmd
+  ubootBuilder = if isUboot then import ./uboot-builder.nix {
     inherit pkgs ubootBinName;
     inherit (cfg) ubootPackage;
     firmwareBuilder = firmwarePopulateCmd;
     extlinuxConfBuilder = config.boot.loader.generic-extlinux-compatible.populateCmd;
-  };
+  } else null;
 
   # Builders exposed via populateCmd, which run on the build architecture
   populateFirmwareBuilder = import  ./firmware-builder.nix {
@@ -132,13 +135,15 @@ let
     pkgs = pkgs.buildPackages;
     firmwareBuilder = firmwarePopulateCmd;
   };
-  populateUbootBuilder = import ./uboot-builder.nix {
+  # Only evaluate populateUbootBuilder when using uboot bootloader to avoid
+  # unconditional access to generic-extlinux-compatible.populateCmd
+  populateUbootBuilder = if isUboot then import ./uboot-builder.nix {
     inherit ubootBinName;
     pkgs = pkgs.buildPackages;
     ubootPackage = cfg.ubootPackage;
     firmwareBuilder = firmwarePopulateCmd;
     extlinuxConfBuilder = config.boot.loader.generic-extlinux-compatible.populateCmd;
-  };
+  } else null;
 
   firmwarePopulateCmd = "${populateFirmwareBuilder} ${firmwareBuilderArgs}";
   firmwareBuilderArgs = lib.optionalString (!cfg.useGenerationDeviceTree) " -r";
@@ -147,7 +152,7 @@ let
   # system.build.installBootloader
   builder = {
     # system.build.installBootLoader
-    uboot = "${ubootBuilder} -f ${cfg.firmwarePath} -b ${cfg.bootPath} -c";
+    uboot = if isUboot then "${ubootBuilder} -f ${cfg.firmwarePath} -b ${cfg.bootPath} -c" else null;
     kernelboot = builtins.concatStringsSep " " [
       "${kernelbootBuilder}"
       "-f ${cfg.firmwarePath}"
@@ -169,10 +174,10 @@ let
   # firmware: caller must provide `-c <nixos configuration>` and  `-f <firmware target path>`
   # boot: caller must provide `-c <nixos configuration>` and `-b <boot-dir>`
   populateCmds = {
-    uboot = {
+    uboot = if isUboot then {
       firmware = "${populateUbootBuilder}";
       boot = "${populateUbootBuilder}";
-    };
+    } else null;
     kernelboot = {
       firmware = "${populateKernelbootBuilder}";
       boot = "${populateKernelbootBuilder}";
